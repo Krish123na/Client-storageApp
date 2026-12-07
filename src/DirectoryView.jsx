@@ -1,9 +1,12 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { FaHome, FaChevronRight } from "react-icons/fa";
 import DirectoryHeader from "./components/DirectoryHeader";
 import CreateDirectoryModal from "./components/CreateDirectoryModal";
 import RenameModal from "./components/RenameModal";
 import DirectoryList from "./components/DirectoryList";
+import PreviewModal from "./components/PreviewModal";
+import ShareModal from "./components/ShareModal";
 import "./DirectoryView.css";
 import { BASE_URL } from "./config";
 
@@ -11,58 +14,50 @@ function DirectoryView() {
   const { dirId } = useParams();
   const navigate = useNavigate();
 
-  // Displayed directory name
   const [directoryName, setDirectoryName] = useState("My Drive");
+  const [breadcrumbs, setBreadcrumbs] = useState([]);
 
-  // Lists of items
   const [directoriesList, setDirectoriesList] = useState([]);
   const [filesList, setFilesList] = useState([]);
-
-  // Error state
   const [errorMessage, setErrorMessage] = useState("");
 
-  // Modal states
   const [showCreateDirModal, setShowCreateDirModal] = useState(false);
   const [newDirname, setNewDirname] = useState("New Folder");
 
   const [showRenameModal, setShowRenameModal] = useState(false);
-  const [renameType, setRenameType] = useState(null); // "directory" or "file"
+  const [renameType, setRenameType] = useState(null);
   const [renameId, setRenameId] = useState(null);
   const [renameValue, setRenameValue] = useState("");
 
+  // In-app Preview & Share modals
+  const [previewFile, setPreviewFile] = useState(null);
+  const [shareFile, setShareFile] = useState(null);
+
   // Uploading states
   const fileInputRef = useRef(null);
-  const [uploadQueue, setUploadQueue] = useState([]); // queued items to upload
-  const [uploadXhrMap, setUploadXhrMap] = useState({}); // track XHR per item
-  const [progressMap, setProgressMap] = useState({}); // track progress per item
-  const [isUploading, setIsUploading] = useState(false); // indicates if an upload is in progress
+  const [uploadQueue, setUploadQueue] = useState([]);
+  const [uploadXhrMap, setUploadXhrMap] = useState({});
+  const [progressMap, setProgressMap] = useState({});
+  const [isUploading, setIsUploading] = useState(false);
 
   // Context menu
   const [activeContextMenu, setActiveContextMenu] = useState(null);
   const [contextMenuPos, setContextMenuPos] = useState({ x: 0, y: 0 });
 
-  /**
-   * Utility: handle fetch errors
-   */
   async function handleFetchErrors(response) {
     if (!response.ok) {
       let errMsg = `Request failed with status ${response.status}`;
       try {
         const data = await response.json();
         if (data.error) errMsg = data.error;
-      } catch (_) {
-        // If JSON parsing fails, default errMsg stays
-      }
+      } catch (_) {}
       throw new Error(errMsg);
     }
     return response;
   }
 
-  /**
-   * Fetch directory contents
-   */
   async function getDirectoryItems() {
-    setErrorMessage(""); // clear any existing error
+    setErrorMessage("");
     try {
       const response = await fetch(`${BASE_URL}/directory/${dirId || ""}`, {
         credentials: "include",
@@ -76,10 +71,9 @@ function DirectoryView() {
       await handleFetchErrors(response);
       const data = await response.json();
 
-      // Set directory name
       setDirectoryName(dirId ? data.name : "My Drive");
+      setBreadcrumbs(Array.isArray(data.path) ? data.path : []);
 
-      // Reverse directories and files so new items show on top
       setDirectoriesList([...data.directories].reverse());
       setFilesList([...data.files].reverse());
     } catch (error) {
@@ -89,13 +83,10 @@ function DirectoryView() {
 
   useEffect(() => {
     getDirectoryItems();
-    // Reset context menu
     setActiveContextMenu(null);
+    setPreviewFile(null);
   }, [dirId]);
 
-  /**
-   * Decide file icon
-   */
   function getFileIcon(filename) {
     const ext = filename.split(".").pop().toLowerCase();
     switch (ext) {
@@ -105,10 +96,16 @@ function DirectoryView() {
       case "jpg":
       case "jpeg":
       case "gif":
+      case "webp":
+      case "svg":
+      case "bmp":
+      case "avif":
         return "image";
       case "mp4":
       case "mov":
       case "avi":
+      case "webm":
+      case "mkv":
         return "video";
       case "zip":
       case "rar":
@@ -123,69 +120,58 @@ function DirectoryView() {
       case "css":
       case "py":
       case "java":
+      case "json":
         return "code";
       default:
         return "alt";
     }
   }
 
-  /**
-   * Click row to open directory or file
-   */
   function handleRowClick(type, id) {
     if (type === "directory") {
       navigate(`/directory/${id}`);
     } else {
-      window.location.href = `${BASE_URL}/file/${id}`;
+      const clickedFile = filesList.find((f) => f.id === id);
+      if (clickedFile && !String(clickedFile.id).startsWith("temp-")) {
+        setPreviewFile(clickedFile);
+      }
     }
   }
 
-  /**
-   * Select multiple files
-   */
   function handleFileSelect(e) {
     const selectedFiles = Array.from(e.target.files);
     if (selectedFiles.length === 0) return;
 
-    // Build a list of "temp" items
+    const nowIso = new Date().toISOString();
     const newItems = selectedFiles.map((file) => {
       const tempId = `temp-${Date.now()}-${Math.random()}`;
       return {
         file,
         name: file.name,
+        size: file.size,
+        createdAt: nowIso,
         id: tempId,
         isUploading: false,
       };
     });
 
-    // Put them at the top of the existing list
     setFilesList((prev) => [...newItems, ...prev]);
 
-    // Initialize progress=0 for each
     newItems.forEach((item) => {
       setProgressMap((prev) => ({ ...prev, [item.id]: 0 }));
     });
 
-    // Add them to the uploadQueue
     setUploadQueue((prev) => [...prev, ...newItems]);
-
-    // Clear file input so the same file can be chosen again if needed
     e.target.value = "";
 
-    // Start uploading queue if not already uploading
     if (!isUploading) {
       setIsUploading(true);
-      // begin the queue process
       processUploadQueue([...uploadQueue, ...newItems.reverse()]);
     }
   }
 
-  /**
-   * Upload items in queue one by one
-   */
   function processUploadQueue(queue) {
     if (queue.length === 0) {
-      // No more items to upload
       setIsUploading(false);
       setUploadQueue([]);
       setTimeout(() => {
@@ -194,17 +180,14 @@ function DirectoryView() {
       return;
     }
 
-    // Take first item
     const [currentItem, ...restQueue] = queue;
 
-    // Mark it as isUploading: true
     setFilesList((prev) =>
       prev.map((f) =>
         f.id === currentItem.id ? { ...f, isUploading: true } : f
       )
     );
 
-    // Start upload
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${BASE_URL}/file/${dirId || ""}`, true);
     xhr.withCredentials = true;
@@ -218,36 +201,24 @@ function DirectoryView() {
     });
 
     xhr.addEventListener("load", () => {
-      // Move on to the next item
       processUploadQueue(restQueue);
     });
 
-    // If user cancels, remove from the queue
     setUploadXhrMap((prev) => ({ ...prev, [currentItem.id]: xhr }));
     xhr.send(currentItem.file);
   }
 
-  /**
-   * Cancel an in-progress upload
-   */
   function handleCancelUpload(tempId) {
     const xhr = uploadXhrMap[tempId];
     if (xhr) {
       xhr.abort();
     }
-    // Remove it from queue if still there
     setUploadQueue((prev) => prev.filter((item) => item.id !== tempId));
-
-    // Remove from filesList
     setFilesList((prev) => prev.filter((f) => f.id !== tempId));
-
-    // Remove from progressMap
     setProgressMap((prev) => {
       const { [tempId]: _, ...rest } = prev;
       return rest;
     });
-
-    // Remove from Xhr map
     setUploadXhrMap((prev) => {
       const copy = { ...prev };
       delete copy[tempId];
@@ -255,9 +226,6 @@ function DirectoryView() {
     });
   }
 
-  /**
-   * Delete a file/directory
-   */
   async function handleDeleteFile(id) {
     setErrorMessage("");
     try {
@@ -286,9 +254,6 @@ function DirectoryView() {
     }
   }
 
-  /**
-   * Create a directory
-   */
   async function handleCreateDirectory(e) {
     e.preventDefault();
     setErrorMessage("");
@@ -309,14 +274,16 @@ function DirectoryView() {
     }
   }
 
-  /**
-   * Rename
-   */
   function openRenameModal(type, id, currentName) {
     setRenameType(type);
     setRenameId(id);
     setRenameValue(currentName);
     setShowRenameModal(true);
+  }
+
+  function openShareModal(fileItem) {
+    setActiveContextMenu(null);
+    setShareFile(fileItem);
   }
 
   async function handleRenameSubmit(e) {
@@ -351,9 +318,6 @@ function DirectoryView() {
     }
   }
 
-  /**
-   * Context Menu
-   */
   function handleContextMenu(e, id) {
     e.stopPropagation();
     e.preventDefault();
@@ -376,19 +340,19 @@ function DirectoryView() {
     return () => document.removeEventListener("click", handleDocumentClick);
   }, []);
 
-  // Combine directories & files into one list for rendering
   const combinedItems = [
     ...directoriesList.map((d) => ({ ...d, isDirectory: true })),
     ...filesList.map((f) => ({ ...f, isDirectory: false })),
   ];
+
+  const hasAccessError =
+    errorMessage === "Directory not found or you do not have access to it!";
+
   return (
     <div className="directory-view">
-      {/* Top error message for general errors */}
-      {errorMessage &&
-        errorMessage !==
-          "Directory not found or you do not have access to it!" && (
-          <div className="error-message">{errorMessage}</div>
-        )}
+      {errorMessage && !hasAccessError && (
+        <div className="error-message">{errorMessage}</div>
+      )}
 
       <DirectoryHeader
         directoryName={directoryName}
@@ -396,14 +360,65 @@ function DirectoryView() {
         onUploadFilesClick={() => fileInputRef.current.click()}
         fileInputRef={fileInputRef}
         handleFileSelect={handleFileSelect}
-        // Disable if the user doesn't have access
-        disabled={
-          errorMessage ===
-          "Directory not found or you do not have access to it!"
-        }
+        disabled={hasAccessError}
       />
 
-      {/* Create Directory Modal */}
+      {/* Breadcrumb Navigation */}
+      {!hasAccessError && (
+        <nav
+          aria-label="Breadcrumb"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "6px",
+            padding: "8px 4px 14px",
+            fontSize: "14px",
+            color: "#4b5563",
+          }}
+        >
+          <span
+            onClick={() => navigate("/")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              cursor: breadcrumbs.length > 0 ? "pointer" : "default",
+              color: breadcrumbs.length > 0 ? "#2563eb" : "#111827",
+              fontWeight: breadcrumbs.length === 0 ? 600 : 500,
+            }}
+          >
+            <FaHome /> My Drive
+          </span>
+
+          {breadcrumbs.map((crumb, idx) => {
+            const isLast = idx === breadcrumbs.length - 1;
+            return (
+              <span
+                key={crumb.id}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                }}
+              >
+                <FaChevronRight style={{ fontSize: "11px", color: "#9ca3af" }} />
+                <span
+                  onClick={() => !isLast && navigate(`/directory/${crumb.id}`)}
+                  style={{
+                    cursor: isLast ? "default" : "pointer",
+                    color: isLast ? "#111827" : "#2563eb",
+                    fontWeight: isLast ? 600 : 500,
+                  }}
+                >
+                  {crumb.name}
+                </span>
+              </span>
+            );
+          })}
+        </nav>
+      )}
+
       {showCreateDirModal && (
         <CreateDirectoryModal
           newDirname={newDirname}
@@ -413,7 +428,6 @@ function DirectoryView() {
         />
       )}
 
-      {/* Rename Modal */}
       {showRenameModal && (
         <RenameModal
           renameType={renameType}
@@ -424,10 +438,25 @@ function DirectoryView() {
         />
       )}
 
+      {previewFile && (
+        <PreviewModal
+          file={previewFile}
+          onClose={() => setPreviewFile(null)}
+          onShare={(fileItem) => setShareFile(fileItem)}
+          BASE_URL={BASE_URL}
+        />
+      )}
+
+      {shareFile && (
+        <ShareModal
+          file={shareFile}
+          onClose={() => setShareFile(null)}
+          BASE_URL={BASE_URL}
+        />
+      )}
+
       {combinedItems.length === 0 ? (
-        // Check if the error is specifically the "no access" error
-        errorMessage ===
-        "Directory not found or you do not have access to it!" ? (
+        hasAccessError ? (
           <p className="no-data-message">
             Directory not found or you do not have access to it!
           </p>
@@ -451,6 +480,7 @@ function DirectoryView() {
           handleDeleteFile={handleDeleteFile}
           handleDeleteDirectory={handleDeleteDirectory}
           openRenameModal={openRenameModal}
+          openShareModal={openShareModal}
           BASE_URL={BASE_URL}
         />
       )}
