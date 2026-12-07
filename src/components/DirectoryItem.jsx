@@ -8,7 +8,8 @@ import {
   FaFileAlt,
 } from "react-icons/fa";
 import { BsThreeDotsVertical } from "react-icons/bs";
-import ContextMenu from "../components/ContextMenu";
+import ContextMenu from "./ContextMenu";
+import { formatFileSize, formatTimestamp } from "../utils/formatters";
 
 function DirectoryItem({
   item,
@@ -23,9 +24,9 @@ function DirectoryItem({
   handleDeleteFile,
   handleDeleteDirectory,
   openRenameModal,
+  openShareModal,
   BASE_URL,
 }) {
-  // Convert the file icon string to the actual Icon component
   function renderFileIcon(iconString) {
     switch (iconString) {
       case "pdf":
@@ -44,7 +45,12 @@ function DirectoryItem({
     }
   }
 
-  const isUploadingItem = item.id.startsWith("temp-");
+  const isUploadingItem = String(item.id).startsWith("temp-");
+  const sizeText = !item.isDirectory ? formatFileSize(item.size) : "";
+  const timeText = formatTimestamp(item.createdAt);
+  const metaParts = item.isDirectory
+    ? [timeText ? `Created ${timeText}` : "Folder"]
+    : [sizeText, timeText].filter(Boolean);
 
   return (
     <div
@@ -57,16 +63,28 @@ function DirectoryItem({
       onContextMenu={(e) => handleContextMenu(e, item.id)}
     >
       <div className="item-left-container">
-        <div className="item-left">
+        <div className="item-left" style={{ alignItems: "center" }}>
           {item.isDirectory ? (
             <FaFolder className="folder-icon" />
           ) : (
             renderFileIcon(getFileIcon(item.name))
           )}
-          <span>{item.name}</span>
+          <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+            <span style={{ wordBreak: "break-word" }}>{item.name}</span>
+            {metaParts.length > 0 && (
+              <span
+                style={{
+                  fontSize: "12px",
+                  color: "#6b7280",
+                  marginTop: "2px",
+                }}
+              >
+                {metaParts.join(" • ")}
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Three dots for context menu */}
         <div
           className="context-menu-trigger"
           onClick={(e) => handleContextMenu(e, item.id)}
@@ -75,7 +93,6 @@ function DirectoryItem({
         </div>
       </div>
 
-      {/* PROGRESS BAR: shown if an item is in queue or actively uploading */}
       {isUploadingItem && (
         <div className="progress-container">
           <span className="progress-value">{Math.floor(uploadProgress)}%</span>
@@ -89,7 +106,6 @@ function DirectoryItem({
         </div>
       )}
 
-      {/* Context menu, if active */}
       {activeContextMenu === item.id && (
         <ContextMenu
           item={item}
@@ -99,6 +115,7 @@ function DirectoryItem({
           handleDeleteFile={handleDeleteFile}
           handleDeleteDirectory={handleDeleteDirectory}
           openRenameModal={openRenameModal}
+          openShareModal={openShareModal}
           BASE_URL={BASE_URL}
         />
       )}
