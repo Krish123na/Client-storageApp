@@ -13,13 +13,13 @@ function DirectoryList({
   handleDeleteFile,
   handleDeleteDirectory,
   openRenameModal,
+  openShareModal,
   BASE_URL,
 }) {
   return (
     <div className="directory-list">
       {items.map((item) => {
         const uploadProgress = progressMap[item.id] || 0;
-
         return (
           <DirectoryItem
             key={item.id}
@@ -35,6 +35,7 @@ function DirectoryList({
             handleDeleteFile={handleDeleteFile}
             handleDeleteDirectory={handleDeleteDirectory}
             openRenameModal={openRenameModal}
+            openShareModal={openShareModal}
             BASE_URL={BASE_URL}
           />
         );
