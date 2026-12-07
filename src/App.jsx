@@ -1,8 +1,9 @@
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import DirectoryView from "./DirectoryView";
 import Register from "./Register";
-import "./App.css";
 import Login from "./Login";
+import SharedFileView from "./SharedFileView";
+import "./App.css";
 
 const router = createBrowserRouter([
   {
@@ -20,6 +21,10 @@ const router = createBrowserRouter([
   {
     path: "/directory/:dirId",
     element: <DirectoryView />,
+  },
+  {
+    path: "/share/:token",
+    element: <SharedFileView />,
   },
 ]);
 
